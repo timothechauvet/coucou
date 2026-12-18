@@ -773,6 +773,7 @@ final class HookServer: @unchecked Sendable {
             NotificationCenter.default.post(name: .checkMondayRecap, object: nil)
             // A new turn: the finished card would show the prompt as if it were the answer.
             if state.mode == .expanded && state.view == .finished && state.focusId == agentId { state.view = .overview }
+            if state.compactDismissAlert?.pillId == agentId { state.compactDismissAlert = nil }
             if state.isPresent { expandIfNeeded(to: .overview) }
 
         case "PreToolUse":
@@ -783,6 +784,7 @@ final class HookServer: @unchecked Sendable {
             // AskUserQuestion is handled via the dedicated --ask hook.
             // Skip state/step update here to avoid flickering over the question card.
             guard tool != "AskUserQuestion" else { break }
+            if state.compactDismissAlert?.pillId == agentId { state.compactDismissAlert = nil }
             upsertTask(pill: agentId, display: display, working: true,
                        externalAgent: isExternalAgent ? validAgent : nil)
             let isQuestion = tool == "ask_question" || tool.hasSuffix(":ask_question")
@@ -856,7 +858,7 @@ final class HookServer: @unchecked Sendable {
             if !terminalInFront { SoundEngine.shared.play("finish") }
             AppReview.noteFinished()
             if !terminalInFront && showsAlert(for: finished, focused: state.focusId == finished) {
-                expandIfNeeded(to: .finished)
+                showCompactDismissAlert(for: finished, kind: .finished)
             } else {
                 setPillBadge(id: finished, badge: .finished)
             }
@@ -886,7 +888,7 @@ final class HookServer: @unchecked Sendable {
             let failed = board.poppedPill(pill: agentId, session: key) ?? agentId
             if !terminalInFront { SoundEngine.shared.play("error") }
             if !terminalInFront && showsAlert(for: failed, focused: state.focusId == failed) {
-                expandIfNeeded(to: .error)
+                showCompactDismissAlert(for: failed, kind: .error)
             } else {
                 setPillBadge(id: failed, badge: .error)
             }
@@ -901,6 +903,7 @@ final class HookServer: @unchecked Sendable {
             guard interruptScope == .pill else { break }
             activeSessionId = nil
             clearPillBadge(id: agentId)
+            if state.compactDismissAlert?.pillId == agentId { state.compactDismissAlert = nil }
 
         case "SessionEnd":
             // A popped-out session that ends takes its own pill down; the client's pill goes
@@ -1008,12 +1011,23 @@ final class HookServer: @unchecked Sendable {
         withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) { state.focusId = prev }
     }
 
+    /// Show a compact right-wing "OK" button instead of auto-expanding the island big.
+    @MainActor
+    private func showCompactDismissAlert(for pill: String, kind: CompactDismissAlert.Kind) {
+        let state = AppState.shared
+        state.compactDismissAlert = CompactDismissAlert(pillId: pill, kind: kind)
+        setPillBadge(id: pill, badge: kind == .error ? .error : .finished)
+        if state.mode == .hidden {
+            NotificationCenter.default.post(name: .musicReveal, object: nil)
+        }
+    }
+
     @MainActor
     private func expandIfNeeded(to view: IslandView) {
         let state = AppState.shared
         let isAlert: Bool
         switch view {
-        case .approval, .question, .finished, .error, .confused: isAlert = true
+        case .approval, .question: isAlert = true
         default: isAlert = false
         }
         if state.mode == .expanded {

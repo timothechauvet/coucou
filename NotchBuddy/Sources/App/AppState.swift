@@ -3,6 +3,18 @@ import SwiftUI
 import Combine
 
 
+struct CompactDismissAlert: Equatable {
+    enum Kind: Equatable { case finished, error }
+    let pillId: String
+    let kind: Kind
+}
+
+/// Shared nonisolated flag so `islandSize(...)` can size the compact wing symmetrically
+/// when a finished/error "OK" button has priority on the right side of the notch.
+enum CompactAlertLayout {
+    nonisolated(unsafe) static var active: Bool = false
+}
+
 @MainActor
 final class AppState: ObservableObject {
     static let shared = AppState()
@@ -517,6 +529,16 @@ final class AppState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3600, execute: work)
     }
 
+    /// When non-nil, a finished/error alert is waiting for dismissal via the compact right-wing "OK"
+    /// button instead of auto-expanding the island. Takes priority over music/mini-grid on the right.
+    @Published var compactDismissAlert: CompactDismissAlert? = nil {
+        didSet {
+            guard compactDismissAlert != oldValue else { return }
+            CompactAlertLayout.active = (compactDismissAlert != nil)
+            NotificationCenter.default.post(name: .compactNowPlayingChanged, object: nil)
+        }
+    }
+
     #if !APPSTORE
     @Published var musicPlaying: Bool = false
     @Published var musicAutomationDenied: Bool = false
@@ -661,7 +683,24 @@ final class AppState: ObservableObject {
     }
 
     var effectiveState: BotState {
-        stateOverride ?? focusTask?.state ?? .idle
+        if let override = stateOverride { return override }
+        if let alert = compactDismissAlert, focusTask?.state == .idle || focusTask == nil {
+            return alert.kind == .error ? .error : .finished
+        }
+        return focusTask?.state ?? .idle
+    }
+
+    func dismissCompactAlert() {
+        guard let alert = compactDismissAlert else { return }
+        compactDismissAlert = nil
+        if let idx = tasks.firstIndex(where: { $0.id == alert.pillId }) {
+            tasks[idx].pillBadge = nil
+            if tasks[idx].state == .finished || tasks[idx].state == .error {
+                tasks[idx].state = .idle
+            }
+        }
+        HookServer.shared.restoreAlertFocus()
+        syncMode()
     }
 
     // MARK: - Task management
@@ -736,10 +775,10 @@ final class AppState: ObservableObject {
     }
 
     func syncMode() {
-        // If no tasks and not expanded/peek, go hidden
-        if tasks.isEmpty && mode == .compact {
+        // Keep compact visible while an OK dismiss button is waiting to be clicked.
+        if tasks.isEmpty && mode == .compact && compactDismissAlert == nil {
             mode = .hidden
-        } else if !tasks.isEmpty && mode == .hidden && isPresent {
+        } else if (!tasks.isEmpty || compactDismissAlert != nil) && mode == .hidden && isPresent {
             mode = .compact
         }
     }

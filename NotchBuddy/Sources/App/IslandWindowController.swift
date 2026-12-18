@@ -367,6 +367,7 @@ final class IslandWindowController: NSWindowController {
         #else
         fsm.isHeldOpen = { AppState.shared.pendingApproval != nil || AppState.shared.voiceMailDraft != nil }
         #endif
+        fsm.isHeldCompact = { AppState.shared.compactDismissAlert != nil }
 
         // Voice: wake phrase detected → open listening island
         #if !APPSTORE
@@ -1000,6 +1001,12 @@ final class IslandWindowController: NSWindowController {
             MainActor.assumeIsolated {
                 guard self.wasInIsland else { return }
                 self.fsm.userInteracted()
+                if self.isCompactOkHit(event.locationInWindow) {
+                    // Right-wing "OK" button handles this click without expanding the island.
+                    self.pendingIslandClick = false
+                    self.hoverTimer?.cancel()
+                    return
+                }
                 self.pendingIslandClick = true
                 self.hoverTimer?.cancel()
                 self.botHoverTimer?.cancel()
@@ -1511,6 +1518,16 @@ final class IslandWindowController: NSWindowController {
         let dx = windowPoint.x - botX
         let dy = windowPoint.y - botY
         return dx*dx + dy*dy <= radius * radius
+    }
+
+    private func isCompactOkHit(_ windowPoint: CGPoint) -> Bool {
+        let s = AppState.shared
+        guard s.mode == .compact, !s.islandPlacement.isCorner, s.compactDismissAlert != nil,
+              let panel = window as? IslandPanel else { return false }
+        let rect = panel.currentIslandFrame(nw: notchW, nh: notchH)
+        let wing = max(80, (rect.width - notchW) / 2)
+        let rightWing = CGRect(x: rect.maxX - wing, y: rect.minY, width: wing, height: rect.height)
+        return rightWing.contains(windowPoint)
     }
 
     // MARK: - Notch detection (static)
@@ -2257,7 +2274,7 @@ func islandSize(mode: IslandMode, view: IslandView,
     case .hidden:   return corner ? (IslandPlacement.tile, IslandPlacement.tile) : (nw, nh)
     case .compact:
         if corner { return (IslandPlacement.tile, IslandPlacement.tile) }
-        let wing = CompactMusicLayout.wingWidth ?? 80
+        let wing: CGFloat = CompactAlertLayout.active ? 80 : (CompactMusicLayout.wingWidth ?? 80)
         return (nw + wing * 2, nh)
     case .expanded:
         if corner && view == .overview {

@@ -224,28 +224,39 @@ struct IslandContainer: View {
             Group {
                 // In a corner the tile holds Mochi alone: no room for the mini Mochis.
                 if state.mode == .compact && !state.islandPlacement.isCorner {
-                    #if !APPSTORE
-                    if let nowPlaying = CompactNowPlaying.activeTrack {
+                    if let alert = state.compactDismissAlert {
                         let wing = max(80, (islandWidth - state.notchWidth) / 2)
-                        CompactNowPlayingView(track: nowPlaying, wingWidth: wing, height: islandHeight)
-                            .id(nowPlaying.id)
-                            .position(x: islandWidth - wing / 2, y: islandHeight / 2)
-                            .transition(.opacity)
+                        CompactOkButtonView(kind: alert.kind, wingWidth: wing, height: islandHeight) {
+                            SoundEngine.shared.play("tick")
+                            state.dismissCompactAlert()
+                        }
+                        .position(x: islandWidth - wing / 2, y: islandHeight / 2)
+                        .transition(.opacity)
                     } else {
+                        #if !APPSTORE
+                        if let nowPlaying = CompactNowPlaying.activeTrack {
+                            let wing = max(80, (islandWidth - state.notchWidth) / 2)
+                            CompactNowPlayingView(track: nowPlaying, wingWidth: wing, height: islandHeight)
+                                .id(nowPlaying.id)
+                                .position(x: islandWidth - wing / 2, y: islandHeight / 2)
+                                .transition(.opacity)
+                        } else {
+                            CompactMiniGrid(state: state)
+                                .scaleEffect(IslandRestingLayout(width: islandWidth, height: islandHeight).miniGridScale)
+                                .position(x: islandWidth - 40, y: islandHeight / 2)
+                                .transition(.opacity)
+                        }
+                        #else
                         CompactMiniGrid(state: state)
                             .scaleEffect(IslandRestingLayout(width: islandWidth, height: islandHeight).miniGridScale)
                             .position(x: islandWidth - 40, y: islandHeight / 2)
                             .transition(.opacity)
+                        #endif
                     }
-                    #else
-                    CompactMiniGrid(state: state)
-                        .scaleEffect(IslandRestingLayout(width: islandWidth, height: islandHeight).miniGridScale)
-                        .position(x: islandWidth - 40, y: islandHeight / 2)
-                        .transition(.opacity)
-                    #endif
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: state.mode == .compact)
+            .animation(.easeInOut(duration: 0.2), value: state.compactDismissAlert)
             #if !APPSTORE
             .animation(.easeInOut(duration: 0.22), value: CompactNowPlaying.activeTrack?.id)
             #endif
@@ -925,5 +936,48 @@ struct CompactMiniGrid: View {
             }
         }
         .frame(width: 28, height: 28)
+    }
+}
+
+// MARK: - Compact right-wing OK dismiss button (takes priority over music / mini-grid)
+
+struct CompactOkButtonView: View {
+    let kind: CompactDismissAlert.Kind
+    let wingWidth: CGFloat
+    let height: CGFloat
+    let onDismiss: () -> Void
+    @State private var hovered = false
+
+    private var accent: Color {
+        kind == .error ? Color(hex: "#F4505E") : Color(hex: "#34D399")
+    }
+
+    var body: some View {
+        Button(action: onDismiss) {
+            HStack(spacing: 4) {
+                Image(systemName: kind == .error ? "exclamationmark" : "checkmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                Text(String(localized: "OK"))
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundColor(hovered ? Color(hex: "#F5F6F8") : accent.lighter(by: 0.25))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(accent.opacity(hovered ? 0.32 : 0.18))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(accent.opacity(hovered ? 0.7 : 0.45), lineWidth: 1)
+            )
+            .frame(width: wingWidth, height: height, alignment: .center)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in
+            withAnimation(.easeOut(duration: 0.12)) { hovered = h }
+        }
+        .help(String(localized: "Dismiss"))
     }
 }
